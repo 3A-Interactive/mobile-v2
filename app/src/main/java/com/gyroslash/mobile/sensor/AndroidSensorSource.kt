@@ -5,7 +5,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.os.SystemClock
 
 class AndroidSensorSource(context: Context) : SensorSource, SensorEventListener {
 
@@ -18,6 +17,9 @@ class AndroidSensorSource(context: Context) : SensorSource, SensorEventListener 
     private val gyroSensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
 
+    private val linearAccelerationSensor: Sensor? =
+        sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+
     private var onSampleCallback: ((Sample) -> Unit)? = null
     private var isRunning = false
 
@@ -25,7 +27,13 @@ class AndroidSensorSource(context: Context) : SensorSource, SensorEventListener 
     private var lastQ: FloatArray? = null
     private var lastG: FloatArray? = null
 
+    // PC ivmenin integralini alıyor; okuma atlamamak için iki paket arasındakilerin ortalaması yollanır.
+    private val accelerationSum = FloatArray(3)
+    private var accelerationCount = 0
+    private var lastA: FloatArray? = null
+
     private val samplingPeriodUs = 10_000 // ~100 Hz
+    private val accelerationPeriodUs = 5_000 // ~200 Hz, izin istemeyen en yüksek hız
 
     override fun start(onSample: (Sample) -> Unit) {
         if (isRunning) return
@@ -33,12 +41,18 @@ class AndroidSensorSource(context: Context) : SensorSource, SensorEventListener 
         onSampleCallback = onSample
         lastQ = null
         lastG = null
+        lastA = null
+        accelerationSum.fill(0f)
+        accelerationCount = 0
 
         gameRotationSensor?.let {
             sensorManager.registerListener(this, it, samplingPeriodUs)
         }
         gyroSensor?.let {
             sensorManager.registerListener(this, it, samplingPeriodUs)
+        }
+        linearAccelerationSensor?.let {
+            sensorManager.registerListener(this, it, accelerationPeriodUs)
         }
         isRunning = true
     }
@@ -72,16 +86,29 @@ class AndroidSensorSource(context: Context) : SensorSource, SensorEventListener 
                 )
                 return
             }
+            Sensor.TYPE_LINEAR_ACCELERATION -> {
+                for (i in 0..2) accelerationSum[i] += event.values[i]
+                accelerationCount++
+                return
+            }
             else -> return
         }
 
         val q = lastQ ?: return
         val g = lastG ?: return
 
+        if (accelerationCount > 0) {
+            lastA = FloatArray(3) { accelerationSum[it] / accelerationCount }
+            accelerationSum.fill(0f)
+            accelerationCount = 0
+        }
+
         val sample = Sample(
-            t = SystemClock.elapsedRealtime(),
+            // Ölçümün kendi zamanı: callback gecikmesi integrale hata olarak girmesin.
+            t = event.timestamp / 1_000_000L,
             q = q.copyOf(),
-            g = g.copyOf()
+            g = g.copyOf(),
+            a = lastA?.copyOf()
         )
         onSampleCallback?.invoke(sample)
     }

@@ -35,7 +35,7 @@ import androidx.compose.runtime.collectAsState
 import com.gyroslash.mobile.net.ConnectionState
 import com.gyroslash.mobile.net.LinkStatus
 import com.gyroslash.mobile.net.PhoneConnection
-import com.gyroslash.mobile.sensor.MockSensorSource
+import com.gyroslash.mobile.sensor.AndroidSensorSource
 
 private enum class AppScreen {
     CONNECT,
@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        connection = PhoneConnection(applicationContext, MockSensorSource())
+        connection = PhoneConnection(applicationContext, AndroidSensorSource(applicationContext))
         setContent {
             MaterialTheme {
                 GyroslashApp(connection)
