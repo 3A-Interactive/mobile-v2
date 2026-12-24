@@ -1,6 +1,5 @@
 package com.gyroslash.mobile.net
 
-import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import com.gyroslash.mobile.sensor.Sample
@@ -13,22 +12,28 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicLong
 
 private const val PC_PORT = 9000
-private const val PREFS_NAME = "gyroslash"
-private const val LAST_IP_KEY = "last_pc_ip"
+private const val HELLO_INTERVAL_MS = 500L
+private const val RECENTER_AFTER_SAMPLES = 10L
 
 enum class LinkStatus {
     IDLE,
@@ -42,12 +47,13 @@ data class ConnectionState(
     val detail: String? = null
 )
 
+/**
+ * PC'yi IP yazmadan bulur: hello yerel ağa broadcast edilir, PC ack döner,
+ * PC'nin adresi ack'in geldiği yerden öğrenilir. Sonraki her şey sadece o adrese gider.
+ */
 class PhoneConnection(
-    context: Context,
     private val sensorSource: SensorSource
 ) {
-    private val preferences = context.applicationContext
-        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val generation = AtomicLong()
     private val sequence = AtomicLong()
@@ -60,26 +66,17 @@ class PhoneConnection(
     private var outbound: Channel<String>? = null
 
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
-    val lastAddress: String
-        get() = preferences.getString(LAST_IP_KEY, "").orEmpty()
 
     @Synchronized
-    fun connect(address: String) {
-        val host = address.trim()
-        if (host.isEmpty()) {
-            _state.value = ConnectionState(LinkStatus.LOST, "PC IP adresini girin.")
-            return
-        }
-
+    fun connect() {
         val session = generation.incrementAndGet()
         sessionJob?.cancel()
         outbound?.close()
         outbound = null
         sensorSource.stop()
         _state.value = ConnectionState(LinkStatus.CONNECTING)
-        preferences.edit().putString(LAST_IP_KEY, host).apply()
         sessionJob = scope.launch {
-            runSession(session, host)
+            runSession(session)
         }
     }
 
@@ -102,36 +99,15 @@ class PhoneConnection(
         scope.coroutineContext[Job]?.cancel()
     }
 
-    private suspend fun runSession(session: Long, host: String) {
+    private suspend fun runSession(session: Long) {
         var socket: DatagramSocket? = null
         var sampleQueue: Channel<String>? = null
         try {
-            val remoteAddress = InetAddress.getByName(host)
             val sessionSocket = DatagramSocket()
             socket = sessionSocket
+            sessionSocket.broadcast = true
             sessionSocket.soTimeout = 250
-            var lastHello = -1_000L
-            var acknowledged = false
-
-            while (!acknowledged) {
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastHello >= 1_000L) {
-                    send(sessionSocket, remoteAddress, """{"type":"hello","device":${JSONObject.quote(Build.MODEL)}}""")
-                    lastHello = now
-                }
-
-                try {
-                    val packet = receive(sessionSocket)
-                    if (packet.address == remoteAddress &&
-                        packet.port == PC_PORT &&
-                        JSONObject(packet.text).optString("type") == "ack"
-                    ) {
-                        acknowledged = true
-                    }
-                } catch (_: SocketTimeoutException) {
-                    // Retry hello until the PC acknowledges the connection.
-                }
-            }
+            val pcAddress = findPc(sessionSocket)
 
             if (generation.get() != session) return
             val queue = Channel<String>(Channel.UNLIMITED)
@@ -140,7 +116,10 @@ class PhoneConnection(
             sequence.set(0L)
             sensorSource.start { sample ->
                 if (generation.get() == session) {
-                    queue.trySend(encodeSample(sequence.incrementAndGet(), sample))
+                    val number = sequence.incrementAndGet()
+                    queue.trySend(encodeSample(number, sample))
+                    // Kalibrasyona zaten basıldı: PC'ye birkaç örnek ulaşınca bir kez ortala.
+                    if (number == RECENTER_AFTER_SAMPLES) recenter()
                 }
             }
             _state.value = ConnectionState(LinkStatus.CONNECTED)
@@ -148,7 +127,7 @@ class PhoneConnection(
             coroutineScope {
                 launch(Dispatchers.IO) {
                     for (message in queue) {
-                        send(sessionSocket, remoteAddress, message)
+                        send(sessionSocket, pcAddress, message)
                     }
                 }
                 awaitCancellation()
@@ -172,6 +151,67 @@ class PhoneConnection(
             }
             socket?.close()
         }
+    }
+
+    /** PC ack dönene kadar hello yayınlar; ack'i yollayan adres PC'dir. */
+    private suspend fun findPc(socket: DatagramSocket): InetAddress {
+        val hello = """{"type":"hello","device":${JSONObject.quote(Build.MODEL)}}"""
+        var lastHello = -HELLO_INTERVAL_MS
+        while (true) {
+            // receive() coroutine iptalini görmez, "Vazgeç" çalışsın diye elle bakıyoruz.
+            currentCoroutineContext().ensureActive()
+
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastHello >= HELLO_INTERVAL_MS) {
+                lastHello = now
+                val sent = broadcast(socket, hello)
+                val detail = if (sent) null else "Yerel ağ yok. Wi-Fi'yi ya da hotspot'u aç."
+                // Bu arada "Vazgeç"e basıldıysa durumu geri "aranıyor" yapma.
+                _state.update { if (it.status == LinkStatus.CONNECTING) it.copy(detail = detail) else it }
+            }
+
+            try {
+                val packet = receive(socket)
+                if (packet.port == PC_PORT && isAck(packet.text)) return packet.address
+            } catch (_: SocketTimeoutException) {
+                // PC'de henüz Kalibrasyon'a basılmadı, hello'ya devam.
+            }
+        }
+    }
+
+    /** En az bir ağa yollanabildiyse true. Adresler her seferinde yeniden okunur, Wi-Fi sonradan açılabilir. */
+    private fun broadcast(socket: DatagramSocket, message: String): Boolean {
+        var sent = false
+        for (address in broadcastAddresses()) {
+            try {
+                send(socket, address, message)
+                sent = true
+            } catch (_: IOException) {
+                // Bu ağdan çıkılamıyor, diğerlerini dene.
+            }
+        }
+        return sent
+    }
+
+    /** Telefonun bağlı olduğu (veya hotspot olarak açtığı) yerel ağların broadcast adresleri. */
+    private fun broadcastAddresses(): Set<InetAddress> {
+        val addresses = linkedSetOf<InetAddress>()
+        try {
+            for (network in NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()) {
+                if (!network.isUp || network.isLoopback || network.isPointToPoint) continue
+                network.interfaceAddresses.mapNotNullTo(addresses) { it.broadcast }
+            }
+        } catch (_: IOException) {
+            // Arayüzler okunamadı, genel broadcast adresi yeter.
+        }
+        addresses.add(InetAddress.getByName("255.255.255.255"))
+        return addresses
+    }
+
+    private fun isAck(text: String): Boolean = try {
+        JSONObject(text).optString("type") == "ack"
+    } catch (_: JSONException) {
+        false
     }
 
     private fun encodeSample(sequence: Long, sample: Sample): String {

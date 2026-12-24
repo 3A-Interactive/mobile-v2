@@ -10,10 +10,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,17 +26,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
 import com.gyroslash.mobile.net.ConnectionState
 import com.gyroslash.mobile.net.LinkStatus
 import com.gyroslash.mobile.net.PhoneConnection
-import com.gyroslash.mobile.sensor.MockSensorSource
+import com.gyroslash.mobile.sensor.AndroidSensorSource
 
 private enum class AppScreen {
-    CONNECT,
     CALIBRATION,
     GAME
 }
@@ -48,7 +44,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        connection = PhoneConnection(applicationContext, MockSensorSource())
+        connection = PhoneConnection(AndroidSensorSource(applicationContext))
         setContent {
             MaterialTheme {
                 GyroslashApp(connection)
@@ -65,39 +61,29 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GyroslashApp(connection: PhoneConnection) {
     val connectionState by connection.state.collectAsState()
-    var screen by rememberSaveable { mutableStateOf(AppScreen.CONNECT) }
-    var pcAddress by rememberSaveable { mutableStateOf(connection.lastAddress) }
+    var screen by rememberSaveable { mutableStateOf(AppScreen.CALIBRATION) }
     val view = LocalView.current
 
     LaunchedEffect(connectionState.status) {
         when (connectionState.status) {
-            LinkStatus.CONNECTED -> if (screen == AppScreen.CONNECT) {
-                screen = AppScreen.CALIBRATION
-            }
-            LinkStatus.IDLE, LinkStatus.LOST -> screen = AppScreen.CONNECT
+            LinkStatus.CONNECTED -> screen = AppScreen.GAME
+            LinkStatus.IDLE, LinkStatus.LOST -> screen = AppScreen.CALIBRATION
             LinkStatus.CONNECTING -> Unit
         }
     }
 
-    DisposableEffect(screen) {
-        view.keepScreenOn = screen == AppScreen.GAME
+    val keepScreenOn = screen == AppScreen.GAME || connectionState.status == LinkStatus.CONNECTING
+    DisposableEffect(keepScreenOn) {
+        view.keepScreenOn = keepScreenOn
         onDispose { view.keepScreenOn = false }
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when (screen) {
-            AppScreen.CONNECT -> ConnectScreen(
-                address = pcAddress,
-                onAddressChange = { pcAddress = it },
-                state = connectionState,
-                onConnect = { connection.connect(pcAddress) }
-            )
             AppScreen.CALIBRATION -> CalibrationScreen(
                 state = connectionState,
-                onCalibrate = {
-                    if (connection.recenter()) screen = AppScreen.GAME
-                },
-                onDisconnect = { connection.disconnect() }
+                onCalibrate = { connection.connect() },
+                onCancel = { connection.disconnect() }
             )
             AppScreen.GAME -> GameScreen(
                 state = connectionState,
@@ -109,12 +95,12 @@ private fun GyroslashApp(connection: PhoneConnection) {
 }
 
 @Composable
-private fun ConnectScreen(
-    address: String,
-    onAddressChange: (String) -> Unit,
+private fun CalibrationScreen(
     state: ConnectionState,
-    onConnect: () -> Unit
+    onCalibrate: () -> Unit,
+    onCancel: () -> Unit
 ) {
+    val searching = state.status == LinkStatus.CONNECTING
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -122,51 +108,22 @@ private fun ConnectScreen(
     ) {
         Text("GYROSLASH", fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(32.dp))
-        OutlinedTextField(
-            value = address,
-            onValueChange = onAddressChange,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("PC IP adresi") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+        Text(
+            if (searching) {
+                "PC aranıyor. PC'de de Kalibrasyon'a bas."
+            } else {
+                "Telefon ve PC aynı Wi-Fi'da olsun. Önce PC'de Kalibrasyon'a bas, " +
+                    "sonra telefonu kılıç gibi ileri doğru tutup buradakine bas."
+            }
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(24.dp))
         ConnectionStatus(state)
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(24.dp))
         Button(
-            onClick = onConnect,
-            enabled = state.status != LinkStatus.CONNECTING &&
-                state.status != LinkStatus.CONNECTED,
+            onClick = if (searching) onCancel else onCalibrate,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (state.status == LinkStatus.CONNECTING) "Bağlanıyor..." else "Bağlan")
-        }
-    }
-}
-
-@Composable
-private fun CalibrationScreen(
-    state: ConnectionState,
-    onCalibrate: () -> Unit,
-    onDisconnect: () -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Kalibrasyon", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(20.dp))
-        Text("Telefonu kılıç gibi ileri doğru tut ve butona bas.")
-        Spacer(Modifier.height(24.dp))
-        ConnectionStatus(state)
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onCalibrate, modifier = Modifier.fillMaxWidth()) {
-            Text("Kalibre et ve başla")
-        }
-        Spacer(Modifier.height(12.dp))
-        Button(onClick = onDisconnect) {
-            Text("Bağlantıyı kes")
+            Text(if (searching) "Vazgeç" else "Kalibrasyon")
         }
     }
 }
@@ -203,7 +160,7 @@ private fun GameScreen(
 private fun ConnectionStatus(state: ConnectionState) {
     val label = when (state.status) {
         LinkStatus.IDLE -> "Bağlı değil"
-        LinkStatus.CONNECTING -> "Bağlanıyor"
+        LinkStatus.CONNECTING -> "PC aranıyor"
         LinkStatus.CONNECTED -> "Bağlandı"
         LinkStatus.LOST -> "Koptu"
     }
