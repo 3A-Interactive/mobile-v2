@@ -217,12 +217,14 @@ class PhoneConnection(
     private fun encodeSample(sequence: Long, sample: Sample): String {
         require(sample.q.size == 4) { "Quaternion must contain [x, y, z, w]." }
         require(sample.g.size == 3) { "Gyroscope vector must contain [x, y, z]." }
+        require(sample.a == null || sample.a.size == 3) { "Acceleration vector must contain [x, y, z]." }
         return JSONObject()
             .put("type", "s")
             .put("seq", sequence)
             .put("t", sample.t)
             .put("q", JSONArray(sample.q.toList()))
             .put("g", JSONArray(sample.g.toList()))
+            .apply { sample.a?.let { put("a", JSONArray(it.toList())) } }
             .toString()
     }
 
