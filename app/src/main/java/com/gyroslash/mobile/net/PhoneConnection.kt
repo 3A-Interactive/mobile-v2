@@ -1,5 +1,7 @@
 package com.gyroslash.mobile.net
 
+import android.content.Context
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
 import com.gyroslash.mobile.sensor.Sample
@@ -52,8 +54,21 @@ data class ConnectionState(
  * PC'nin adresi ack'in geldiği yerden öğrenilir. Sonraki her şey sadece o adrese gider.
  */
 class PhoneConnection(
-    private val sensorSource: SensorSource
+    context: Context,
+    private val sensorSource: SensorSource,
+    private val onVibrate: (ms: LongArray, strength: IntArray) -> Unit
 ) {
+    // Wi-Fi güç tasarrufunda PC'den gelen paketi 100 ms'ye kadar bekletebilir; titreşim vuruşla aynı anda gelsin.
+    private val wifiLock = context.getSystemService(WifiManager::class.java).createWifiLock(
+        if (Build.VERSION.SDK_INT >= 29) {
+            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        } else {
+            @Suppress("DEPRECATION")
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        },
+        "gyroslash:oyun"
+    ).apply { setReferenceCounted(false) }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val generation = AtomicLong()
     private val sequence = AtomicLong()
@@ -87,6 +102,7 @@ class PhoneConnection(
         sessionJob = null
         outbound?.close()
         outbound = null
+        wifiLock.release()
         sensorSource.stop()
         _state.value = ConnectionState(LinkStatus.IDLE)
     }
@@ -123,6 +139,7 @@ class PhoneConnection(
                 }
             }
             _state.value = ConnectionState(LinkStatus.CONNECTED)
+            wifiLock.acquire()
 
             coroutineScope {
                 launch(Dispatchers.IO) {
@@ -130,6 +147,7 @@ class PhoneConnection(
                         send(sessionSocket, pcAddress, message)
                     }
                 }
+                launch(Dispatchers.IO) { listenToPc(sessionSocket, pcAddress) }
                 awaitCancellation()
             }
         } catch (cancelled: CancellationException) {
@@ -142,6 +160,7 @@ class PhoneConnection(
             sampleQueue?.close()
             if (generation.get() == session) {
                 outbound = null
+                wifiLock.release()
                 sensorSource.stop()
                 _state.value = if (_state.value.status == LinkStatus.LOST) {
                     _state.value
@@ -175,6 +194,34 @@ class PhoneConnection(
                 if (packet.port == PC_PORT && isAck(packet.text)) return packet.address
             } catch (_: SocketTimeoutException) {
                 // PC'de henüz Kalibrasyon'a basılmadı, hello'ya devam.
+            }
+        }
+    }
+
+    /** Oyun sırasında PC'den gelenler. Buradaki hiçbir hata bağlantıyı düşürmez, en fazla titreşim olmaz. */
+    private suspend fun listenToPc(socket: DatagramSocket, pcAddress: InetAddress) {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val packet = receive(socket)
+                if (packet.address != pcAddress || packet.port != PC_PORT) continue
+                val message = JSONObject(packet.text)
+                // Tanımadığımız mesajlar yok sayılır, PC daha yeni olabilir.
+                if (message.optString("type") != "v") continue
+                val ms = message.getJSONArray("ms")
+                val strength = message.getJSONArray("amp")
+                onVibrate(
+                    LongArray(ms.length()) { ms.getLong(it) },
+                    IntArray(strength.length()) { strength.getInt(it) }
+                )
+            } catch (_: SocketTimeoutException) {
+                // Vuruş yok, dinlemeye devam.
+            } catch (_: JSONException) {
+                // Bozuk mesaj.
+            } catch (_: IOException) {
+                return
+            } catch (_: RuntimeException) {
+                // Titreşim motoru deseni ya da çağrıyı reddetti.
             }
         }
     }

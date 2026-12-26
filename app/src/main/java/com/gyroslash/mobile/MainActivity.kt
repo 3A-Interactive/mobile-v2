@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
+import com.gyroslash.mobile.haptics.PhoneVibrator
 import com.gyroslash.mobile.net.ConnectionState
 import com.gyroslash.mobile.net.LinkStatus
 import com.gyroslash.mobile.net.PhoneConnection
@@ -44,7 +45,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        connection = PhoneConnection(AndroidSensorSource(applicationContext))
+        connection = PhoneConnection(
+            applicationContext,
+            AndroidSensorSource(applicationContext),
+            PhoneVibrator(applicationContext)::play
+        )
         setContent {
             MaterialTheme {
                 GyroslashApp(connection)
