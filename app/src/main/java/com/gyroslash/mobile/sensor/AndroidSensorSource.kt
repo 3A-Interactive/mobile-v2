@@ -5,6 +5,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
 
 class AndroidSensorSource(context: Context) : SensorSource, SensorEventListener {
 
@@ -20,6 +23,10 @@ class AndroidSensorSource(context: Context) : SensorSource, SensorEventListener 
     private val linearAccelerationSensor: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
 
+    // Handler verilmezse Android okumaları ana thread'e yollar; ekran çizimi takılınca paketler birikip toplu giderdi.
+    private var thread: HandlerThread? = null
+
+    @Volatile
     private var onSampleCallback: ((Sample) -> Unit)? = null
     private var isRunning = false
 
@@ -35,6 +42,7 @@ class AndroidSensorSource(context: Context) : SensorSource, SensorEventListener 
     private val samplingPeriodUs = 10_000 // ~100 Hz
     private val accelerationPeriodUs = 5_000 // ~200 Hz, izin istemeyen en yüksek hız
 
+    @Synchronized
     override fun start(onSample: (Sample) -> Unit) {
         if (isRunning) return
 
@@ -45,22 +53,30 @@ class AndroidSensorSource(context: Context) : SensorSource, SensorEventListener 
         accelerationSum.fill(0f)
         accelerationCount = 0
 
+        val sensorThread = HandlerThread("GyroslashSensor", Process.THREAD_PRIORITY_URGENT_DISPLAY)
+        sensorThread.start()
+        thread = sensorThread
+        val handler = Handler(sensorThread.looper)
+
         gameRotationSensor?.let {
-            sensorManager.registerListener(this, it, samplingPeriodUs)
+            sensorManager.registerListener(this, it, samplingPeriodUs, handler)
         }
         gyroSensor?.let {
-            sensorManager.registerListener(this, it, samplingPeriodUs)
+            sensorManager.registerListener(this, it, samplingPeriodUs, handler)
         }
         linearAccelerationSensor?.let {
-            sensorManager.registerListener(this, it, accelerationPeriodUs)
+            sensorManager.registerListener(this, it, accelerationPeriodUs, handler)
         }
         isRunning = true
     }
 
+    @Synchronized
     override fun stop() {
         if (!isRunning) return
 
         sensorManager.unregisterListener(this)
+        thread?.quitSafely()
+        thread = null
         onSampleCallback = null
         isRunning = false
     }
