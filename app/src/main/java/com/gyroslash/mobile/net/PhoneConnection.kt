@@ -37,6 +37,13 @@ private const val PC_PORT = 9000
 private const val HELLO_INTERVAL_MS = 500L
 private const val RECENTER_AFTER_SAMPLES = 10L
 
+/** Joystick'in yeri: x ekranın sağı, y telefonun üst kenarı, en fazla 1 uzunlukta. */
+data class Stick(val x: Float, val y: Float) {
+    companion object {
+        val CENTER = Stick(0f, 0f)
+    }
+}
+
 enum class LinkStatus {
     IDLE,
     CONNECTING,
@@ -82,6 +89,19 @@ class PhoneConnection(
 
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
+    private val _leftHanded = MutableStateFlow(false)
+
+    /** PC'deki "Kılıç Eli" ayarı; joystick o elin başparmağının altında durur. */
+    val leftHanded: StateFlow<Boolean> = _leftHanded.asStateFlow()
+
+    @Volatile
+    private var stick = Stick.CENTER
+
+    /** Joystick'in son hali; her sensör örneğiyle birlikte gider. */
+    fun moveStick(value: Stick) {
+        stick = value
+    }
+
     @Synchronized
     fun connect() {
         val session = generation.incrementAndGet()
@@ -89,6 +109,7 @@ class PhoneConnection(
         outbound?.close()
         outbound = null
         sensorSource.stop()
+        stick = Stick.CENTER
         _state.value = ConnectionState(LinkStatus.CONNECTING)
         sessionJob = scope.launch {
             runSession(session)
@@ -206,14 +227,18 @@ class PhoneConnection(
                 val packet = receive(socket)
                 if (packet.address != pcAddress || packet.port != PC_PORT) continue
                 val message = JSONObject(packet.text)
-                // Tanımadığımız mesajlar yok sayılır, PC daha yeni olabilir.
-                if (message.optString("type") != "v") continue
-                val ms = message.getJSONArray("ms")
-                val strength = message.getJSONArray("amp")
-                onVibrate(
-                    LongArray(ms.length()) { ms.getLong(it) },
-                    IntArray(strength.length()) { strength.getInt(it) }
-                )
+                when (message.optString("type")) {
+                    "v" -> {
+                        val ms = message.getJSONArray("ms")
+                        val strength = message.getJSONArray("amp")
+                        onVibrate(
+                            LongArray(ms.length()) { ms.getLong(it) },
+                            IntArray(strength.length()) { strength.getInt(it) }
+                        )
+                    }
+                    "hand" -> _leftHanded.value = message.getBoolean("left")
+                    // Tanımadığımız mesajlar yok sayılır, PC daha yeni olabilir.
+                }
             } catch (_: SocketTimeoutException) {
                 // Vuruş yok, dinlemeye devam.
             } catch (_: JSONException) {
@@ -265,6 +290,7 @@ class PhoneConnection(
         require(sample.q.size == 4) { "Quaternion must contain [x, y, z, w]." }
         require(sample.g.size == 3) { "Gyroscope vector must contain [x, y, z]." }
         require(sample.a == null || sample.a.size == 3) { "Acceleration vector must contain [x, y, z]." }
+        val move = stick
         return JSONObject()
             .put("type", "s")
             .put("seq", sequence)
@@ -272,6 +298,7 @@ class PhoneConnection(
             .put("q", JSONArray(sample.q.toList()))
             .put("g", JSONArray(sample.g.toList()))
             .apply { sample.a?.let { put("a", JSONArray(it.toList())) } }
+            .put("j", JSONArray(listOf(move.x, move.y)))
             .toString()
     }
 
