@@ -1,10 +1,13 @@
 package com.gyroslash.mobile
 
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,10 +33,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.gyroslash.mobile.haptics.PhoneVibrator
 import com.gyroslash.mobile.net.ConnectionState
 import com.gyroslash.mobile.net.LinkStatus
 import com.gyroslash.mobile.net.PhoneConnection
+import com.gyroslash.mobile.net.Stick
 import com.gyroslash.mobile.sensor.AndroidSensorSource
 
 private enum class AppScreen {
@@ -66,6 +74,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GyroslashApp(connection: PhoneConnection) {
     val connectionState by connection.state.collectAsState()
+    val leftHanded by connection.leftHanded.collectAsState()
     var screen by rememberSaveable { mutableStateOf(AppScreen.CALIBRATION) }
     val view = LocalView.current
 
@@ -92,6 +101,8 @@ private fun GyroslashApp(connection: PhoneConnection) {
             )
             AppScreen.GAME -> GameScreen(
                 state = connectionState,
+                leftHanded = leftHanded,
+                onStick = connection::moveStick,
                 onRecenter = { connection.recenter() },
                 onDisconnect = { connection.disconnect() }
             )
@@ -133,31 +144,64 @@ private fun CalibrationScreen(
     }
 }
 
+/**
+ * Telefon kılıç gibi tek elle tutulur: alt kısmın tamamı joystick, düğmeler başparmağın
+ * yanlışlıkla değmeyeceği üst tarafta.
+ */
 @Composable
 private fun GameScreen(
     state: ConnectionState,
+    leftHanded: Boolean,
+    onStick: (Stick) -> Unit,
     onRecenter: () -> Boolean,
     onDisconnect: () -> Unit
 ) {
+    // Savururken kenardan gelen "geri" hareketi oyundan çıkarmasın.
+    BackHandler { }
+    FullScreenWhileShown()
+
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("Gyroslash'e bağlı", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(16.dp))
-        ConnectionStatus(state)
-        Spacer(Modifier.height(32.dp))
-        Button(
-            onClick = { onRecenter() },
-            modifier = Modifier.fillMaxWidth().height(96.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth().weight(0.36f).padding(start = 24.dp, end = 24.dp, top = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("YENİDEN ORTALA", fontSize = 20.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ConnectionStatus(state)
+                TextButton(onClick = onDisconnect) { Text("Bağlantıyı kes") }
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = { onRecenter() },
+                modifier = Modifier.fillMaxWidth().height(72.dp)
+            ) {
+                Text("YENİDEN ORTALA", fontSize = 20.sp)
+            }
         }
-        Spacer(Modifier.height(20.dp))
-        Button(onClick = onDisconnect) {
-            Text("Bağlantıyı kes")
-        }
+        ThumbStick(
+            leftHanded = leftHanded,
+            onStick = onStick,
+            modifier = Modifier.fillMaxWidth().weight(0.64f)
+        )
+    }
+}
+
+/** Oyun ekranında sistem çubuklarını gizler; başparmak kayınca bildirim ya da gezinme çubuğu açılmasın. */
+@Composable
+private fun FullScreenWhileShown() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.context as? Activity)?.window
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
     }
 }
 
