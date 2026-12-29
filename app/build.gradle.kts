@@ -11,8 +11,25 @@ android {
         applicationId = "com.gyroslash.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "2.0.0"
+    }
+
+    // Yayın imzası sadece CI'da: anahtar repoda durmaz, workflow ortam değişkeniyle verir.
+    // Değişken yoksa release APK imzasız çıkar; günlük geliştirme debug build ile sürer.
+    val anahtarDosyasi = System.getenv("ANDROID_KEYSTORE_FILE")
+    if (!anahtarDosyasi.isNullOrEmpty()) {
+        signingConfigs {
+            create("yayin") {
+                storeFile = file(anahtarDosyasi)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = "gyroslash"
+                keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+        buildTypes {
+            release { signingConfig = signingConfigs.getByName("yayin") }
+        }
     }
 
     buildFeatures {

@@ -1,0 +1,97 @@
+name: Android APK
+
+# Her PR'da APK derlenir. "v2.0.0" gibi bir tag push'lanınca imzalı APK ile GitHub Release açılır.
+# Secret'lar: ANDROID_KEYSTORE_BASE64 (gyroslash adlı anahtarı taşıyan PKCS12 dosyası), ANDROID_KEYSTORE_PASSWORD.
+# Bu anahtar kaybolursa telefondaki uygulama güncellenemez, silip yeniden kurmak gerekir. Yedeğini sakla.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Tag ile uygulama sürümü aynı mı
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          surum=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          if [ "v$surum" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME ama versionName $surum."
+            exit 1
+          fi
+
+      - name: Derle
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir cikti
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/yayin.p12"
+            (umask 077; printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_FILE")
+            ./gradlew --no-daemon assembleRelease
+            rm -f "$ANDROID_KEYSTORE_FILE"
+            cp app/build/outputs/apk/release/app-release.apk cikti/Gyroslash-Android.apk
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs cikti/Gyroslash-Android.apk
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 yok. Sabit imzasız sürüm yayınlanmaz."
+            exit 1
+          else
+            echo "::warning::İmza secret'ı yok, debug APK alınıyor."
+            ./gradlew --no-daemon assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk cikti/Gyroslash-Android-debug.apk
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-apk
+          path: cikti
+          retention-days: 14
+          compression-level: 0
+
+  yayinla:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-apk
+          path: cikti
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd cikti && sha256sum ./*.apk > SHA256SUMS.txt)
+          cat > not.md <<'NOT'
+          APK'yı telefona indirip kur; "bilinmeyen kaynak" izni isterse ver. Android 8.0 ve üstü.
+
+          Telefonda eski bir Gyroslash varsa bir kez silmen gerekir, imza değişti. Sonraki sürümler üstüne kurulur.
+
+          **PC oyunu:** https://github.com/3A-Interactive/Gyroslash/releases/latest
+          NOT
+          gh release create "$GITHUB_REF_NAME" cikti/* --title "Gyroslash Android ${GITHUB_REF_NAME#v}" --notes-file not.md --generate-notes
