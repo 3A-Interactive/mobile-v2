@@ -15,7 +15,6 @@ sends vibration back when blades meet. The app's text is in Turkish.
 - **About 100 samples per second** of orientation, angular velocity and acceleration, read on a dedicated thread so
   drawing the screen never delays them.
 - **Vibration designed on the PC.** The game sends patterns, so its feel can change without an app update.
-- **A joystick under the thumb** for walking, on the left or right to match the sword hand set in the game.
 - **Low-latency Wi-Fi lock** during play, so power saving does not hold back vibration.
 
 ## Use
@@ -46,7 +45,6 @@ Native Kotlin and Jetpack Compose, in `app/src/main/java/com/gyroslash/mobile`:
 | Path | Role |
 |---|---|
 | `MainActivity.kt` | Calibration and game screens |
-| `ThumbStick.kt` | The joystick |
 | `net/PhoneConnection.kt` | Finding the PC, sending samples, receiving messages |
 | `sensor/` | Reading sensors behind the `SensorSource` interface, plus a mock source |
 | `haptics/PhoneVibrator.kt` | Playing vibration patterns |
@@ -56,7 +54,7 @@ The messages are documented in the game repository: [Protocol](https://github.co
 ## Team
 
 Made by **3A Interactive**. Connection and calibration by Enes ([@nagodyasene](https://github.com/nagodyasene)), sensor
-streaming by Alkan ([@arukandesu](https://github.com/arukandesu)), automatic pairing, vibration and joystick by Yiğit Emre
+streaming by Alkan ([@arukandesu](https://github.com/arukandesu)), automatic pairing and vibration by Yiğit Emre
 ([@yigitemrertn](https://github.com/yigitemrertn)). The full team is listed in the
 [game repository](https://github.com/3A-Interactive/Gyroslash#team).
 

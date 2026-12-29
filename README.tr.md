@@ -12,7 +12,6 @@ telefona titreşim gönderir.
 - **IP yazmak yok.** Uygulama PC'yi yerel ağda broadcast ile bulur.
 - Yönelim, açısal hız ve ivmeden **saniyede yaklaşık 100 örnek**. Okuma ayrı thread'de, ekran çizimi veriyi geciktirmez.
 - **Titreşim desenleri PC'den gelir**, hissi değiştirmek için uygulamayı güncellemek gerekmez.
-- Yürümek için **başparmağın altında joystick**; oyunda seçilen kılıç eline göre sağda ya da solda.
 - Oyun sırasında **düşük gecikmeli Wi-Fi kilidi**; güç tasarrufu titreşimi bekletmez.
 
 ## Kullanım
