@@ -4,7 +4,7 @@
 
 [Türkçe](README.tr.md) · [Download](https://github.com/3A-Interactive/mobile-v2/releases/latest) · [The game](https://github.com/3A-Interactive/Gyroslash)
 
-[![A perfect parry in the game](https://raw.githubusercontent.com/3A-Interactive/Gyroslash/main/docs/images/perfect-parry.jpg)](https://github.com/3A-Interactive/Gyroslash)
+[![Facing a boss in the game](https://raw.githubusercontent.com/3A-Interactive/Gyroslash/main/docs/images/arena-boss.jpg)](https://github.com/3A-Interactive/Gyroslash)
 
 The app streams the phone's motion sensors to the PC over the local network. The game turns them into sword movement and
 sends vibration back when blades meet. The app's text is in Turkish.
