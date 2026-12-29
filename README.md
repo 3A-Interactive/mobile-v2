@@ -59,3 +59,7 @@ Made by **3A Interactive**. Connection and calibration by Enes ([@nagodyasene](h
 streaming by Alkan ([@arukandesu](https://github.com/arukandesu)), automatic pairing, vibration and joystick by Yiğit Emre
 ([@yigitemrertn](https://github.com/yigitemrertn)). The full team is listed in the
 [game repository](https://github.com/3A-Interactive/Gyroslash#team).
+
+## License
+
+[MIT License](LICENSE). The bundled Gradle wrapper is under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).

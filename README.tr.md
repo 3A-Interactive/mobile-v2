@@ -37,3 +37,7 @@ Oyun olmadan denemek için PC'de `python tools/udp_listener.py` çalıştır. Te
 geldiğini yazar.
 
 Kod yapısı ve ekip [İngilizce README](README.md#code)'de.
+
+## Lisans
+
+[MIT lisansı](LICENSE). Repodaki Gradle wrapper [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) altında.
