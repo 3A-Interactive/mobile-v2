@@ -94,4 +94,10 @@ jobs:
 
           **PC oyunu:** https://github.com/3A-Interactive/Gyroslash/releases/latest
           NOT
-          gh release create "$GITHUB_REF_NAME" cikti/* --title "Gyroslash Android ${GITHUB_REF_NAME#v}" --notes-file not.md --generate-notes
+          # Sürüm GitHub sayfasından elle açıldıysa onu doldur, yoksa yeni aç.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" cikti/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Gyroslash Android ${GITHUB_REF_NAME#v}" --notes-file not.md --latest
+          else
+            gh release create "$GITHUB_REF_NAME" cikti/* --title "Gyroslash Android ${GITHUB_REF_NAME#v}" --notes-file not.md --latest
+          fi
