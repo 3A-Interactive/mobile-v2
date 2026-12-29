@@ -40,7 +40,6 @@ import com.gyroslash.mobile.haptics.PhoneVibrator
 import com.gyroslash.mobile.net.ConnectionState
 import com.gyroslash.mobile.net.LinkStatus
 import com.gyroslash.mobile.net.PhoneConnection
-import com.gyroslash.mobile.net.Stick
 import com.gyroslash.mobile.sensor.AndroidSensorSource
 
 private enum class AppScreen {
@@ -74,7 +73,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GyroslashApp(connection: PhoneConnection) {
     val connectionState by connection.state.collectAsState()
-    val leftHanded by connection.leftHanded.collectAsState()
     var screen by rememberSaveable { mutableStateOf(AppScreen.CALIBRATION) }
     val view = LocalView.current
 
@@ -101,8 +99,6 @@ private fun GyroslashApp(connection: PhoneConnection) {
             )
             AppScreen.GAME -> GameScreen(
                 state = connectionState,
-                leftHanded = leftHanded,
-                onStick = connection::moveStick,
                 onRecenter = { connection.recenter() },
                 onDisconnect = { connection.disconnect() }
             )
@@ -145,14 +141,12 @@ private fun CalibrationScreen(
 }
 
 /**
- * Telefon kılıç gibi tek elle tutulur: alt kısmın tamamı joystick, düğmeler başparmağın
- * yanlışlıkla değmeyeceği üst tarafta.
+ * Telefon kılıç gibi tek elle tutulur: düğmeler başparmağın yanlışlıkla değmeyeceği üst tarafta,
+ * parmağın durduğu alt kısım boş.
  */
 @Composable
 private fun GameScreen(
     state: ConnectionState,
-    leftHanded: Boolean,
-    onStick: (Stick) -> Unit,
     onRecenter: () -> Boolean,
     onDisconnect: () -> Unit
 ) {
@@ -184,11 +178,7 @@ private fun GameScreen(
                 Text("YENİDEN ORTALA", fontSize = 20.sp)
             }
         }
-        ThumbStick(
-            leftHanded = leftHanded,
-            onStick = onStick,
-            modifier = Modifier.fillMaxWidth().weight(0.64f)
-        )
+        Spacer(Modifier.weight(0.64f))
     }
 }
 
